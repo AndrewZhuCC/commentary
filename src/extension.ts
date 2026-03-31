@@ -120,6 +120,11 @@ function activateInternal(context: vscode.ExtensionContext) {
     const hasCursorCli = !!(cursorCliPath && cursorCliPath.trim().length > 0);
     vscode.commands.executeCommand('setContext', 'commentary.hasCursorCli', hasCursorCli);
     console.log('[Extension] Set commentary.hasCursorCli context to:', hasCursorCli);
+
+    // Set Cursor chat mode context
+    const cursorChatMode = agentConfig.get<boolean>('cursorChatMode', true);
+    vscode.commands.executeCommand('setContext', 'commentary.hasCursorChatMode', cursorChatMode);
+    console.log('[Extension] Set commentary.hasCursorChatMode context to:', cursorChatMode);
   };
 
   // Smart provider detection (async, non-blocking)

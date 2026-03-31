@@ -43,6 +43,16 @@ suite('Cursor Provider', () => {
       assert.strictEqual(provider.canUse(config), true);
     });
     
+    test('should return true when chat mode is enabled without CLI', () => {
+      const config: ProviderConfig = {
+        provider: 'cursor',
+        enabled: true,
+        cursorChatMode: true
+      };
+      
+      assert.strictEqual(provider.canUse(config), true);
+    });
+    
     test('should return false when provider is not cursor', () => {
       const config: ProviderConfig = {
         provider: 'claude',
@@ -53,7 +63,7 @@ suite('Cursor Provider', () => {
       assert.strictEqual(provider.canUse(config), false);
     });
     
-    test('should return false when CLI path is not configured', () => {
+    test('should return false when neither CLI path nor chat mode is configured', () => {
       const config: ProviderConfig = {
         provider: 'cursor',
         enabled: true
@@ -64,10 +74,23 @@ suite('Cursor Provider', () => {
   });
   
   suite('getPreferredMethod', () => {
-    test('should prefer CLI when interactive mode is enabled', () => {
+    test('should prefer chat when chat mode is enabled', () => {
       const config: ProviderConfig = {
         provider: 'cursor',
         enabled: true,
+        cursorChatMode: true,
+        cursorCliPath: '/usr/local/bin/cursor',
+        cursorInteractive: true
+      };
+      
+      assert.strictEqual(provider.getPreferredMethod(config), 'chat');
+    });
+
+    test('should prefer CLI when chat mode is disabled and interactive mode is enabled', () => {
+      const config: ProviderConfig = {
+        provider: 'cursor',
+        enabled: true,
+        cursorChatMode: false,
         cursorCliPath: '/usr/local/bin/cursor',
         cursorInteractive: true
       };
@@ -75,10 +98,11 @@ suite('Cursor Provider', () => {
       assert.strictEqual(provider.getPreferredMethod(config), 'cli');
     });
     
-    test('should fallback to clipboard when interactive is disabled', () => {
+    test('should fallback to clipboard when chat mode and interactive are disabled', () => {
       const config: ProviderConfig = {
         provider: 'cursor',
         enabled: true,
+        cursorChatMode: false,
         cursorCliPath: '/usr/local/bin/cursor',
         cursorInteractive: false
       };
@@ -86,10 +110,11 @@ suite('Cursor Provider', () => {
       assert.strictEqual(provider.getPreferredMethod(config), 'clipboard');
     });
     
-    test('should fallback to clipboard when CLI path is missing', () => {
+    test('should fallback to clipboard when CLI path is missing and chat mode is off', () => {
       const config: ProviderConfig = {
         provider: 'cursor',
-        enabled: true
+        enabled: true,
+        cursorChatMode: false
       };
       
       assert.strictEqual(provider.getPreferredMethod(config), 'clipboard');
@@ -185,6 +210,30 @@ suite('Cursor Provider', () => {
     test('should return Cursor chat command', () => {
       const command = provider.getChatCommand();
       assert.strictEqual(command, 'aichat.newchataction');
+    });
+  });
+
+  suite('getChatText', () => {
+    test('should format chat text with prompt and file info', () => {
+      const text = provider.getChatText('test prompt', mockRequest);
+
+      assert.ok(text.includes('test prompt'));
+      assert.ok(text.includes('file.md'));
+      assert.ok(text.includes('Commentary Review Request'));
+    });
+
+    test('should include comment count', () => {
+      const multiRequest: AgentRequest = {
+        contexts: [mockRequest.contexts[0], mockRequest.contexts[0]]
+      };
+
+      const text = provider.getChatText('test prompt', multiRequest);
+      assert.ok(text.includes('2'));
+    });
+
+    test('should include Read tool instruction', () => {
+      const text = provider.getChatText('test prompt', mockRequest);
+      assert.ok(text.includes('Read tool'));
     });
   });
   

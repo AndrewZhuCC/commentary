@@ -5,6 +5,28 @@ All notable changes to the "Commentary" extension will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-03-31
+
+### Added
+- **Cursor Chat Mode**: Send comments directly to Cursor's chat panel without CLI or clipboard
+  - Uses `workbench.action.chat.open` to populate the chat input with comment content
+  - Enabled by default (`commentary.agent.cursorChatMode: true`) — zero configuration needed
+  - Supports both single comment and "Send All" batch sending
+  - Comments are auto-deleted after successful delivery to chat
+- **Send All to Cursor Chat**: New sidebar button to send all saved comments to Cursor's chat in one action
+  - New commands: `commentary.sendToAgentCursorChat`, `commentary.sendAllToAgentCursorChat`
+- **Simplified Cursor configuration**: Configure Agent wizard now offers Chat Mode (recommended) vs CLI Mode
+- **Customizable system prompt**: New `commentary.agent.systemPrompt` setting (multiline) to customize the instruction sent with comments
+- **Dark/light mode auto-detection**: Preview now follows Cursor's color theme automatically
+  - Injects `color-scheme: dark/light` so CSS `prefers-color-scheme` media queries work correctly in webview
+  - Themes like `simple` now properly switch between dark and light backgrounds
+
+### Changed
+- Cursor provider now defaults to chat mode instead of requiring CLI path configuration
+- Auto-delete behavior extended to `chat` method (previously only `cli` and `api`)
+- Default system prompt rewritten for general-purpose review (handles revision requests, questions, suggestions, and feedback)
+- Preview font size reduced from `1.15rem` to `0.95rem` for better readability
+
 ## [1.4.0] - 2025-12-31
 
 ### Added

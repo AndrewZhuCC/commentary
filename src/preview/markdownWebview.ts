@@ -4,6 +4,7 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
+import * as fs from 'fs';
 import MarkdownIt from 'markdown-it';
 import markdownItTaskLists from 'markdown-it-task-lists';
 import hljs from 'highlight.js';
@@ -378,11 +379,12 @@ export class MarkdownWebviewProvider implements vscode.CustomTextEditorProvider 
     const vsCodeIsDark = colorTheme.kind === vscode.ColorThemeKind.Dark;
 
     // Determine if theme is dark for syntax highlighting
-    // For Pico themes, use vsCodeIsDark since theme names like 'pico-amber' don't indicate dark/light
-    // Simple theme looks better with dark syntax highlighting
-    const isDarkTheme = isPicoTheme
-      ? vsCodeIsDark
-      : (themeName.includes('dark') || themeName === 'sakura-vader' || themeName === 'simple');
+    // Adaptive themes (pico-*, simple, new, tufte, latex) follow the editor's color scheme
+    const hasExplicitVariant = themeName.includes('dark') || themeName.includes('light');
+    const isDarkTheme = hasExplicitVariant
+      ? themeName.includes('dark') || themeName === 'sakura-vader'
+      : vsCodeIsDark;
+    const isAdaptiveTheme = isPicoTheme || !hasExplicitVariant;
     const highlightTheme = isDarkTheme ? 'highlight-dark.css' : 'highlight-light.css';
     const highlightUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.context.extensionUri, 'media', highlightTheme)
@@ -417,6 +419,13 @@ export class MarkdownWebviewProvider implements vscode.CustomTextEditorProvider 
 
   <!-- Minimal reset + base styles -->
   <style nonce="${nonce}">
+    /* Force color-scheme to match VS Code/Cursor theme so that
+       @media (prefers-color-scheme: dark) in theme CSS files works correctly.
+       Webviews don't always inherit the host editor's color scheme. */
+    :root {
+      color-scheme: ${vsCodeIsDark ? 'dark' : 'light'};
+    }
+
     /* Minimal reset - let themes control typography and spacing */
     * {
       box-sizing: border-box;
@@ -429,6 +438,7 @@ export class MarkdownWebviewProvider implements vscode.CustomTextEditorProvider 
     /* Layout rules - balanced padding with top-right button */
     body {
       padding: 72px 32px 32px 32px;
+      font-size: 0.95rem;
     }
     #markdown-content {
       max-width: 1200px;
@@ -462,6 +472,8 @@ export class MarkdownWebviewProvider implements vscode.CustomTextEditorProvider 
 
   <!-- Theme CSS (loads after base styles to take priority) -->
   <link rel="stylesheet" href="${themeUriWithCache}" data-theme-name="${themeName}">
+
+  ${this.getDarkModeOverrideCss(themeName, vsCodeIsDark, nonce)}
 
   <!-- Syntax Highlighting CSS -->
   <link rel="stylesheet" href="${highlightUriWithCache}" data-highlight-theme="${highlightTheme}">
@@ -608,6 +620,63 @@ export class MarkdownWebviewProvider implements vscode.CustomTextEditorProvider 
     console.log('Webview received message:', message);
     // Handle the message directly through overlayHost
     await this.overlayHost.handlePreviewMessage(message, document.uri.toString(), panel);
+  }
+
+  /**
+   * Extract dark mode CSS from a theme file and return it as an inline <style> block.
+   * Webview's Chromium ignores the host editor's color scheme, so @media (prefers-color-scheme: dark)
+   * never fires. We parse the theme CSS on the Node side and inject the dark rules directly.
+   */
+  private getDarkModeOverrideCss(themeName: string, vsCodeIsDark: boolean, nonce: string): string {
+    if (!vsCodeIsDark) {
+      return '';
+    }
+
+    // Pico themes use data-theme attribute instead of prefers-color-scheme
+    if (themeName.startsWith('pico-')) {
+      return '';
+    }
+
+    // Themes with explicit dark/light variants don't need override
+    if (themeName.includes('dark') || themeName.includes('light')) {
+      return '';
+    }
+
+    try {
+      const themePath = path.join(this.context.extensionUri.fsPath, 'media', 'themes', `${themeName}.css`);
+      const css = fs.readFileSync(themePath, 'utf-8');
+
+      // Extract content inside @media (prefers-color-scheme: dark) { ... }
+      // Uses brace counting to handle nested blocks
+      const marker = '@media (prefers-color-scheme: dark)';
+      const idx = css.indexOf(marker);
+      if (idx === -1) {
+        return '';
+      }
+
+      const openBrace = css.indexOf('{', idx);
+      if (openBrace === -1) {
+        return '';
+      }
+
+      let depth = 1;
+      let pos = openBrace + 1;
+      while (pos < css.length && depth > 0) {
+        if (css[pos] === '{') { depth++; }
+        if (css[pos] === '}') { depth--; }
+        pos++;
+      }
+
+      const darkCss = css.substring(openBrace + 1, pos - 1).trim();
+      if (!darkCss) {
+        return '';
+      }
+
+      return `<style nonce="${nonce}">\n/* Dark mode override (extracted from ${themeName}.css) */\n${darkCss}\n</style>`;
+    } catch (error) {
+      console.error('[MarkdownWebview] Failed to extract dark mode CSS:', error);
+      return '';
+    }
   }
 
   /**

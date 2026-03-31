@@ -26,6 +26,7 @@ export interface ProviderConfig {
   // Cursor-specific
   cursorCliPath?: string;
   cursorInteractive?: boolean;
+  cursorChatMode?: boolean;
 
   // Codex-specific
   codexCliPath?: string;
@@ -160,8 +161,8 @@ export function validateConfig(config: ProviderConfig): { valid: boolean; errors
       break;
 
     case 'cursor':
-      if (!config.cursorCliPath) {
-        errors.push('Cursor requires CLI path configuration');
+      if (!config.cursorCliPath && !config.cursorChatMode) {
+        errors.push('Cursor requires CLI path or chat mode configuration');
       }
       break;
 

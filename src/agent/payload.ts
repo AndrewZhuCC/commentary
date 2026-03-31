@@ -3,7 +3,6 @@
  */
 
 import * as vscode from 'vscode';
-import * as os from 'os';
 import { Note, AgentContext, AgentRequest } from '../types';
 
 export class PayloadBuilder {
@@ -83,27 +82,23 @@ export class PayloadBuilder {
   }
 
   /**
+   * Get the user-configured system prompt prefix, or empty.
+   */
+  private static getSystemPrompt(): string {
+    const config = vscode.workspace.getConfiguration('commentary.agent');
+    const custom = config.get<string>('systemPrompt', '');
+    return (custom && custom.trim().length > 0) ? custom.trim() : '';
+  }
+
+  /**
    * Build request for single comment
    */
   static async buildSingleRequest(note: Note): Promise<AgentRequest> {
     const context = await this.buildContext(note);
 
-    // For document-level comments, include full document and broad instruction
-    if (note.isDocumentLevel) {
-      return {
-        contexts: [context],
-        instruction: 'Review this document-level comment and apply changes throughout the document as needed.',
-      };
-    }
-
-    // For selection comments, don't send full document upfront
-    // Let the LLM use Read tool if broader context is needed
     return {
-      contexts: [{
-        ...context,
-        fullDocument: undefined  // Don't include full doc for selection comments
-      }],
-      instruction: 'Address this comment at the location shown. Use the Read tool on the file path if you need broader context to implement the change correctly.',
+      contexts: [note.isDocumentLevel ? context : { ...context, fullDocument: undefined }],
+      instruction: this.getSystemPrompt(),
     };
   }
 
@@ -113,51 +108,22 @@ export class PayloadBuilder {
   static async buildMultipleRequest(notes: Note[]): Promise<AgentRequest> {
     const contexts = await Promise.all(notes.map((note) => this.buildContext(note)));
 
-    // Check if any are document-level comments
-    const hasDocLevel = notes.some(n => n.isDocumentLevel);
-
-    // For multiple comments, keep full document context since it's likely comprehensive changes
-    // But tone down the instruction if no document-level comments
     return {
       contexts,
-      instruction: hasDocLevel
-        ? 'Review these document-level comments and address all of them, applying changes throughout the document as needed.'
-        : 'Address all these comments. Use the Read tool on the file path if you need broader context to ensure changes are consistent across the document.',
+      instruction: this.getSystemPrompt(),
     };
   }
 
   /**
-   * Get human-readable filename from URI
+   * Get workspace-relative path, falling back to absolute.
    */
-  private static getFilename(fileUri: string): string {
+  private static getFilePath(fileUri: string): string {
     try {
       const uri = vscode.Uri.parse(fileUri);
-      const pathParts = uri.fsPath.split('/');
-      return pathParts[pathParts.length - 1];
-    } catch {
-      return fileUri;
-    }
-  }
-
-  /**
-   * Get workspace-relative or home-relative path
-   */
-  private static getRelativePath(fileUri: string): string {
-    try {
-      const uri = vscode.Uri.parse(fileUri);
-
-      // Try workspace-relative first
-      const workspaceRelative = vscode.workspace.asRelativePath(uri, false);
-      if (workspaceRelative !== uri.fsPath) {
-        return workspaceRelative;
+      const rel = vscode.workspace.asRelativePath(uri, false);
+      if (rel !== uri.fsPath) {
+        return rel;
       }
-
-      // Fall back to home-relative
-      const homeDir = os.homedir();
-      if (uri.fsPath.startsWith(homeDir)) {
-        return '~' + uri.fsPath.substring(homeDir.length);
-      }
-
       return uri.fsPath;
     } catch {
       return fileUri;
@@ -165,93 +131,41 @@ export class PayloadBuilder {
   }
 
   /**
-   * Get absolute file path from URI
+   * Build a Cursor-style @file:line-line reference
    */
-  private static getAbsolutePath(fileUri: string): string {
-    try {
-      const uri = vscode.Uri.parse(fileUri);
-      return uri.fsPath;
-    } catch {
-      return fileUri;
+  private static buildFileRef(note: Note): string {
+    const filePath = this.getFilePath(note.file);
+
+    if (note.isDocumentLevel) {
+      return `@${filePath}`;
     }
+
+    if (note.lines) {
+      return note.lines.start === note.lines.end
+        ? `@${filePath}:${note.lines.start}`
+        : `@${filePath}:${note.lines.start}-${note.lines.end}`;
+    }
+
+    return `@${filePath}`;
   }
 
   /**
-   * Format a request as a readable prompt for the AI agent
+   * Format a request as a readable prompt for the AI agent.
+   * Uses Cursor-native @file:line references for maximum integration.
    */
   static formatAsPrompt(request: AgentRequest): string {
-    const lines = [request.instruction || 'Please review the following comments:', ''];
+    const parts: string[] = [];
 
-    for (const ctx of request.contexts) {
-      const filepath = this.getRelativePath(ctx.note.file);
-      const absolutePath = this.getAbsolutePath(ctx.note.file);
-
-      lines.push('---');
-      lines.push(`**File:** \`${filepath}\``);
-      lines.push(`**Absolute Path:** \`${absolutePath}\``);
-
-      // Document-level comment handling
-      if (ctx.note.isDocumentLevel) {
-        lines.push('**Scope:** Entire document');
-        lines.push('');
-        lines.push(`**Comment:** ${ctx.note.text}`);
-        lines.push('');
-
-        // For document-level comments, instruct the AI to read the full file
-        lines.push('*(Use the Read tool to review the complete file at the path above)*');
-        lines.push('');
-      } else {
-        // Regular text-selection comment
-        // Add line number if available
-        if (ctx.note.lines) {
-          if (ctx.note.lines.start === ctx.note.lines.end) {
-            lines.push(`**Line:** ${ctx.note.lines.start}`);
-          } else {
-            lines.push(`**Lines:** ${ctx.note.lines.start}–${ctx.note.lines.end}`);
-          }
-        } else {
-          lines.push(`**Position:** ${ctx.note.position.start}–${ctx.note.position.end}`);
-        }
-
-        lines.push('');
-        lines.push(`**Comment:** ${ctx.note.text}`);
-        lines.push('');
-        lines.push('**Selected text:**');
-        lines.push(`"${ctx.note.quote.exact}"`);
-        lines.push('');
-
-        if (ctx.contextBefore || ctx.contextAfter) {
-          lines.push('**Immediate Context:**');
-          lines.push('');
-          if (ctx.contextBefore) {
-            lines.push('```markdown');
-            lines.push(ctx.contextBefore.trim());
-            lines.push('```');
-            lines.push('');
-          }
-
-          lines.push('**[Selected text appears here]**');
-          lines.push('');
-
-          if (ctx.contextAfter) {
-            lines.push('```markdown');
-            lines.push(ctx.contextAfter.trim());
-            lines.push('```');
-            lines.push('');
-          }
-        }
-
-        // Include @ reference for full document, so AI can read it to find related changes
-        lines.push('**Full Document (for broader context and finding related changes):**');
-        lines.push(`@${absolutePath}`);
-        lines.push('');
-        lines.push('*(Use the Read tool to review the complete file and find related changes)*');
-        lines.push('');
-      }
-
-      lines.push('');
+    if (request.instruction) {
+      parts.push(request.instruction, '');
     }
 
-    return lines.join('\n');
+    for (const ctx of request.contexts) {
+      const ref = this.buildFileRef(ctx.note);
+      parts.push(`${ref}\n${ctx.note.text}`);
+      parts.push('');
+    }
+
+    return parts.join('\n');
   }
 }

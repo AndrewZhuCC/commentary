@@ -18,10 +18,19 @@ import {
 
 export class CursorProvider implements ProviderStrategy {
   canUse(config: ProviderConfig): boolean {
-    return config.provider === 'cursor' && !!config.cursorCliPath;
+    if (config.provider !== 'cursor') {
+      return false;
+    }
+    // Chat mode works without CLI path — only CLI mode requires it
+    return config.cursorChatMode || !!config.cursorCliPath;
   }
 
   getPreferredMethod(config: ProviderConfig): 'api' | 'cli' | 'clipboard' | 'chat' {
+    // If chat mode is explicitly enabled, use chat (sends directly to Cursor's chat panel)
+    if (config.cursorChatMode) {
+      return 'chat';
+    }
+
     // If CLI path is configured and interactive mode is enabled, use CLI
     if (config.cursorCliPath && config.cursorInteractive) {
       return 'cli';
@@ -60,8 +69,7 @@ export class CursorProvider implements ProviderStrategy {
       providerName: 'Commentary',
       fileName,
       commentCount: request.contexts.length,
-      prompt,
-      footerText: 'Use the Read tool to review the ENTIRE document, then address the comments. Look for related changes throughout the document that would improve consistency or address similar issues. Don\'t just fix the specific commented sections—consider the broader document context and apply comprehensive improvements.'
+      prompt
     });
 
     // For cursor-agent, piping via stdin causes it to exit after processing
@@ -110,7 +118,7 @@ export class CursorProvider implements ProviderStrategy {
       case 'clipboard':
         return `📋 Copied ${commentText} to clipboard - open Cursor chat to paste`;
       case 'chat':
-        return `💬 Opening Cursor chat with ${commentText}`;
+        return `💬 Sent ${commentText} to Cursor chat`;
       default:
         return `✅ Sent ${commentText} to Cursor`;
     }
@@ -120,6 +128,18 @@ export class CursorProvider implements ProviderStrategy {
     // Cursor chat commands (in order of preference)
     // We return the first one to try - the adapter will try alternatives
     return 'aichat.newchataction';
+  }
+
+  /**
+   * Get the text to send directly to the chat panel via executeCommand.
+   * The prompt is already formatted by PayloadBuilder.formatAsPrompt with
+   * Cursor-native @file:line references — pass it through as-is.
+   */
+  getChatText(
+    prompt: string,
+    _request: AgentRequest
+  ): string {
+    return prompt;
   }
 }
 
@@ -149,8 +169,7 @@ export function buildCursorTempFileContent(
     providerName: 'Commentary',
     fileName: cleanFileName,
     commentCount: request.contexts.length,
-    prompt,
-    footerText: 'Use the Read tool to review the ENTIRE document, then address the comments. Look for related changes throughout the document that would improve consistency or address similar issues. Apply comprehensive improvements.'
+    prompt
   });
 
   const uuid = randomUUID().split('-')[0]; // Use first segment for shorter filename

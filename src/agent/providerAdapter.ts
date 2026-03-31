@@ -18,6 +18,10 @@ import { CursorProvider, getCursorChatCommands } from './providers/cursor';
 import { CodexProvider } from './providers/codex';
 import { GeminiProvider } from './providers/gemini';
 
+interface ChatCapableProvider extends ProviderStrategy {
+  getChatText?(prompt: string, request: AgentRequest): string;
+}
+
 /**
  * Adapter that bridges pure provider logic with VS Code APIs
  */
@@ -57,6 +61,7 @@ export class ProviderAdapter {
       // Cursor
       cursorCliPath: config.get<string>('cursorCliPath'), // No default - must be explicitly configured
       cursorInteractive: config.get<boolean>('cursorInteractive', true),
+      cursorChatMode: config.get<boolean>('cursorChatMode', false),
 
       // Codex
       codexCliPath: config.get<string>('codexCliPath'), // No default - must be explicitly configured
@@ -196,6 +201,7 @@ export class ProviderAdapter {
 
   /**
    * Send via chat (VS Code command)
+   * For Cursor: uses workbench.action.chat.open with query to populate the chat input directly
    */
   private async sendViaChat(
     provider: ProviderStrategy,
@@ -204,22 +210,35 @@ export class ProviderAdapter {
     config: ProviderConfig,
     _providerName: string
   ): Promise<SendResult> {
-    // Copy to clipboard first
+    const chatProvider = provider as ChatCapableProvider;
+
+    // If provider supports getChatText, send directly to chat panel
+    if (chatProvider.getChatText) {
+      const chatText = chatProvider.getChatText(prompt, request);
+      const sent = await this.sendToChatPanel(chatText, config.provider);
+
+      if (sent) {
+        const message = provider.getSuccessMessage(request, 'chat');
+        vscode.window.showInformationMessage(message);
+        return { success: true, method: 'chat', message };
+      }
+    }
+
+    // Fallback: copy to clipboard and try to open chat
     const text = provider.getClipboardText(prompt, request, config);
     await vscode.env.clipboard.writeText(text);
 
-    // Open chat
     const chatCommand = provider.getChatCommand(config);
     if (chatCommand) {
       await this.tryOpenChat(chatCommand, config.provider);
     }
 
-    const message = provider.getSuccessMessage(request, 'chat');
+    const message = provider.getSuccessMessage(request, 'clipboard');
     vscode.window.showInformationMessage(message);
 
     return {
       success: true,
-      method: 'chat',
+      method: 'clipboard',
       message,
       clipboardText: text
     };
@@ -327,6 +346,32 @@ export class ProviderAdapter {
       const fullCommand = `${command.command} ${args}`;
       terminal.sendText(fullCommand);
     }
+  }
+
+  /**
+   * Send text directly to the chat panel using workbench.action.chat.open with a query argument.
+   * This populates the chat input and the user presses Enter to submit.
+   */
+  private async sendToChatPanel(text: string, providerId: string): Promise<boolean> {
+    const chatCommands = providerId === 'cursor'
+      ? ['workbench.action.chat.open', ...getCursorChatCommands()]
+      : ['workbench.action.chat.open'];
+
+    const availableCommands = await vscode.commands.getCommands();
+
+    for (const cmd of chatCommands) {
+      if (availableCommands.includes(cmd)) {
+        try {
+          await vscode.commands.executeCommand(cmd, text);
+          await new Promise(resolve => setTimeout(resolve, 200));
+          return true;
+        } catch (error) {
+          console.log(`[Commentary] Failed to send to chat via ${cmd}:`, error);
+        }
+      }
+    }
+
+    return false;
   }
 
   /**

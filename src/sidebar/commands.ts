@@ -133,9 +133,9 @@ export class CommandManager {
           }
         );
 
-        // Only auto-delete if method applies changes automatically (CLI or API)
-        // Keep comment for manual methods (clipboard, chat) so user can track what to apply
-        if (method === 'cli' || method === 'api') {
+        // Auto-delete for methods that deliver the comment directly (CLI, API, chat)
+        // Keep comment only for clipboard method where user must manually paste
+        if (method === 'cli' || method === 'api' || method === 'chat') {
           await this.storage.deleteNote(note.id, note.file);
           await this.overlayHost.refreshPreview();
           const event: NotesChangedEvent = {
@@ -144,11 +144,8 @@ export class CommandManager {
             documentUri: note.file
           };
           this.commentsView.refresh(event);
-          // Refresh file decoration to update comment count badge
           const fileUri = vscode.Uri.parse(note.file);
           await this.fileDecorationProvider?.refresh(fileUri);
-          // Note: Webview will refresh automatically when cursor-agent saves changes
-          // via onDidChangeTextDocument handler in extension.ts
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -174,6 +171,11 @@ export class CommandManager {
     // Send comment to agent (Cursor CLI-specific - terminal)
     this.context.subscriptions.push(
       vscode.commands.registerCommand('commentary.sendToAgentCursorCli', sendToAgentHandler)
+    );
+
+    // Send comment to agent (Cursor Chat - direct to chat panel)
+    this.context.subscriptions.push(
+      vscode.commands.registerCommand('commentary.sendToAgentCursorChat', sendToAgentHandler)
     );
 
     // Send comment to agent (VS Code-specific)
@@ -223,10 +225,9 @@ export class CommandManager {
           }
         );
 
-        // Only auto-delete if method applies changes automatically (CLI or API)
-        // Keep comments for manual methods (clipboard, chat) so user can track what to apply
-        if (method === 'cli' || method === 'api') {
-          // Delete all comments that were sent
+        // Auto-delete for methods that deliver comments directly (CLI, API, chat)
+        // Keep comments only for clipboard method where user must manually paste
+        if (method === 'cli' || method === 'api' || method === 'chat') {
           const fileUris = new Set<string>();
           for (const note of notes) {
             await this.storage.deleteNote(note.id, note.file);
@@ -234,12 +235,9 @@ export class CommandManager {
           }
           await this.overlayHost.refreshPreview();
           this.commentsView.refresh();
-          // Refresh file decorations for all affected files
           for (const fileUri of fileUris) {
             await this.fileDecorationProvider?.refresh(vscode.Uri.parse(fileUri));
           }
-          // Note: Webview will refresh automatically when cursor-agent saves changes
-          // via onDidChangeTextDocument handler in extension.ts
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -265,6 +263,11 @@ export class CommandManager {
     // Send all comments to agent (Cursor CLI-specific - terminal)
     this.context.subscriptions.push(
       vscode.commands.registerCommand('commentary.sendAllToAgentCursorCli', sendAllToAgentHandler)
+    );
+
+    // Send all comments to agent (Cursor Chat - direct to chat panel)
+    this.context.subscriptions.push(
+      vscode.commands.registerCommand('commentary.sendAllToAgentCursorChat', sendAllToAgentHandler)
     );
 
     // Send all comments to agent (VS Code-specific)
@@ -298,14 +301,14 @@ export class CommandManager {
 
         const providers: ProviderOption[] = [
           {
+            label: '$(comment-discussion) Cursor IDE',
+            value: 'cursor',
+            description: '💬 Send to Cursor chat panel (recommended)',
+          },
+          {
             label: '$(sparkle) Claude',
             value: 'claude',
             description: '✨ API (auto-edit) → CLI (terminal)',
-          },
-          {
-            label: '$(comment-discussion) Cursor',
-            value: 'cursor',
-            description: '🔧 CLI (cursor-agent, auto-edit)',
           },
           {
             label: '$(symbol-keyword) Codex',
@@ -606,58 +609,61 @@ export class CommandManager {
           }
 
         } else if (newProvider === 'cursor') {
-          // Set provider to Cursor (global, but workspace can override)
           await config.update('provider', 'cursor', vscode.ConfigurationTarget.Global);
 
-          // Configure Cursor Agent CLI path
-          const currentCliPath = config.get<string>('cursorCliPath', 'cursor-agent');
-          const cliPath = await vscode.window.showInputBox({
-            prompt: 'Enter the path to cursor-agent command',
-            placeHolder: 'cursor-agent (or full path like /usr/local/bin/cursor-agent)',
-            value: currentCliPath,
-            ignoreFocusOut: true,
-            validateInput: (value) => {
-              if (!value || value.trim().length === 0) {
-                return 'Path cannot be empty';
-              }
-              return null;
+          const modeOption = await vscode.window.showQuickPick([
+            {
+              label: '$(comment-discussion) Chat Mode (Recommended)',
+              value: 'chat',
+              description: 'Send comments directly to Cursor\'s chat panel'
+            },
+            {
+              label: '$(terminal) CLI Mode',
+              value: 'cli',
+              description: 'Use cursor-agent CLI in terminal'
             }
+          ], {
+            placeHolder: 'How should comments be sent to Cursor?',
+            title: 'Cursor Integration Mode'
           });
 
-          if (cliPath) {
-            // Ask about interactive mode
-            const interactive = await vscode.window.showQuickPick([
-              {
-                label: 'Interactive Mode (Recommended)',
-                value: true,
-                description: 'Opens Cursor agent in terminal for conversational sessions'
-              },
-              {
-                label: 'Non-Interactive Mode',
-                value: false,
-                description: 'Single-shot execution, returns response immediately'
+          if (modeOption?.value === 'chat') {
+            await config.update('cursorChatMode', true, vscode.ConfigurationTarget.Global);
+            vscode.window.showInformationMessage(
+              '✓ Cursor configured! Comments will be sent directly to Cursor\'s chat panel.'
+            );
+          } else if (modeOption?.value === 'cli') {
+            await config.update('cursorChatMode', false, vscode.ConfigurationTarget.Global);
+
+            const currentCliPath = config.get<string>('cursorCliPath', 'cursor-agent');
+            const cliPath = await vscode.window.showInputBox({
+              prompt: 'Enter the path to cursor-agent command',
+              placeHolder: 'cursor-agent (or full path like /usr/local/bin/cursor-agent)',
+              value: currentCliPath,
+              ignoreFocusOut: true,
+              validateInput: (value) => {
+                if (!value || value.trim().length === 0) {
+                  return 'Path cannot be empty';
+                }
+                return null;
               }
-            ], {
-              placeHolder: 'Select cursor-agent mode',
-              title: 'Cursor Agent Interaction Mode'
             });
 
-            if (interactive !== undefined) {
+            if (cliPath) {
               await config.update('cursorCliPath', cliPath, vscode.ConfigurationTarget.Global);
-              await config.update('cursorInteractive', interactive.value, vscode.ConfigurationTarget.Global);
+              await config.update('cursorInteractive', true, vscode.ConfigurationTarget.Global);
               vscode.window.showInformationMessage(
-                `✓ Cursor configured! CLI: "${cliPath}" (${interactive.value ? 'interactive' : 'non-interactive'})`
+                `✓ Cursor configured! CLI: "${cliPath}" (interactive mode)`
               );
             } else {
-              // User cancelled mode selection - provider is set but CLI path not configured
               vscode.window.showInformationMessage(
-                'Cursor provider selected. Configure CLI path in settings to enable terminal integration.'
+                'Cursor provider selected. CLI path not configured - will use clipboard mode.'
               );
             }
           } else {
-            // User cancelled CLI path input - provider is set but will fall back to clipboard
+            await config.update('cursorChatMode', true, vscode.ConfigurationTarget.Global);
             vscode.window.showInformationMessage(
-              'Cursor provider selected. CLI path not configured - will use clipboard mode.'
+              '✓ Cursor configured with chat mode (default).'
             );
           }
 
@@ -745,26 +751,29 @@ export class CommandManager {
         let documentText: string;
         let lineCount: number;
 
-        if (targetUri) {
-          // URI provided (from preview button) - load document directly
-          try {
-            const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(targetUri));
-            documentText = doc.getText();
-            lineCount = doc.lineCount;
-          } catch (error) {
-            vscode.window.showErrorMessage(`Failed to open document: ${error}`);
-            return;
-          }
-        } else {
-          // No URI provided (from command palette) - use active editor
+        if (!targetUri) {
+          // Try active text editor first
           const activeEditor = vscode.window.activeTextEditor;
-          if (!activeEditor || activeEditor.document.languageId !== 'markdown') {
-            vscode.window.showWarningMessage('Please open a Markdown file to add a document comment');
-            return;
+          if (activeEditor) {
+            targetUri = activeEditor.document.uri.toString();
+          } else {
+            // Fall back to the document currently open in Commentary preview
+            targetUri = this.webviewProvider.getActiveDocumentUri();
           }
-          targetUri = activeEditor.document.uri.toString();
-          documentText = activeEditor.document.getText();
-          lineCount = activeEditor.document.lineCount;
+        }
+
+        if (!targetUri) {
+          vscode.window.showWarningMessage('No document open to add a comment');
+          return;
+        }
+
+        try {
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.parse(targetUri));
+          documentText = doc.getText();
+          lineCount = doc.lineCount;
+        } catch (error) {
+          vscode.window.showErrorMessage(`Failed to open document: ${error}`);
+          return;
         }
 
         const commentText = await vscode.window.showInputBox({
