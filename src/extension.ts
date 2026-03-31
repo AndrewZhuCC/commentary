@@ -211,85 +211,59 @@ function activateInternal(context: vscode.ExtensionContext) {
   commentsViewProvider.setTreeView(commentsTreeView);
   context.subscriptions.push(commentsTreeView);
 
-  // Register command to open markdown in Commentary view
+  // Helper: open a document in Commentary (markdown → webview, others → readonly editor)
+  async function openDocumentInCommentary(document: vscode.TextDocument): Promise<void> {
+    if (document.languageId === 'markdown') {
+      await markdownWebviewProvider?.openMarkdown(document);
+    } else {
+      await vscode.window.showTextDocument(document, {
+        preview: false,
+        viewColumn: vscode.ViewColumn.One,
+      });
+      await vscode.commands.executeCommand('workbench.action.files.setActiveEditorReadonlyInSession');
+    }
+  }
+
+  async function revealCommentarySidebar(): Promise<void> {
+    if (!commentsTreeView || !commentsTreeView.visible) {
+      await vscode.commands.executeCommand('workbench.view.extension.commentary-sidebar');
+    }
+  }
+
+  // Register command to open any file in Commentary view
   context.subscriptions.push(
     vscode.commands.registerCommand('commentary.openPreview', async (uri?: vscode.Uri, allUris?: vscode.Uri[]) => {
-      // If called from explorer context menu with file URI(s)
       if (uri) {
         const urisToOpen = allUris && allUris.length > 0 ? allUris : [uri];
-
         for (const fileUri of urisToOpen) {
           try {
             const document = await vscode.workspace.openTextDocument(fileUri);
-            if (document.languageId === 'markdown') {
-              await markdownWebviewProvider?.openMarkdown(document);
-            }
+            await openDocumentInCommentary(document);
           } catch (error) {
             console.error('Failed to open file:', error);
           }
         }
-
-        // Auto-reveal Comments sidebar - just show the view
-        if (commentsTreeView && commentsTreeView.visible) {
-          // View is already visible
-        } else {
-          // Try to show the view container
-          await vscode.commands.executeCommand('workbench.view.extension.commentary-sidebar');
-        }
+        await revealCommentarySidebar();
         return;
       }
 
-      // If called without URI, use active editor
       const editor = vscode.window.activeTextEditor;
-
-      // Check active editor first
-      if (editor && editor.document.languageId === 'markdown') {
-        await markdownWebviewProvider?.openMarkdown(editor.document);
-        // Auto-reveal Comments sidebar - just show the view
-        if (commentsTreeView && commentsTreeView.visible) {
-          // View is already visible
-        } else {
-          // Try to show the view container
-          await vscode.commands.executeCommand('workbench.view.extension.commentary-sidebar');
-        }
+      if (editor) {
+        await openDocumentInCommentary(editor.document);
+        await revealCommentarySidebar();
         return;
       }
 
-      // Check visible editors
-      const markdownEditor = vscode.window.visibleTextEditors.find(
-        (e) => e.document.languageId === 'markdown'
+      const anyDoc = vscode.workspace.textDocuments.find(
+        (doc) => doc.uri.scheme === 'file'
       );
-
-      if (markdownEditor) {
-        await markdownWebviewProvider?.openMarkdown(markdownEditor.document);
-        // Auto-reveal Comments sidebar - just show the view
-        if (commentsTreeView && commentsTreeView.visible) {
-          // View is already visible
-        } else {
-          // Try to show the view container
-          await vscode.commands.executeCommand('workbench.view.extension.commentary-sidebar');
-        }
+      if (anyDoc) {
+        await openDocumentInCommentary(anyDoc);
+        await revealCommentarySidebar();
         return;
       }
 
-      // Check all open text documents
-      const markdownDoc = vscode.workspace.textDocuments.find(
-        (doc) => doc.languageId === 'markdown'
-      );
-
-      if (markdownDoc) {
-        await markdownWebviewProvider?.openMarkdown(markdownDoc);
-        // Auto-reveal Comments sidebar - just show the view
-        if (commentsTreeView && commentsTreeView.visible) {
-          // View is already visible
-        } else {
-          // Try to show the view container
-          await vscode.commands.executeCommand('workbench.view.extension.commentary-sidebar');
-        }
-        return;
-      }
-
-      vscode.window.showWarningMessage('Please open a Markdown file first');
+      vscode.window.showWarningMessage('Please open a file first');
     })
   );
 

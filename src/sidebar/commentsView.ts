@@ -529,13 +529,21 @@ export class CommentsViewProvider implements vscode.TreeDataProvider<vscode.Tree
     for (const fileUri of workspaceFiles) {
       uniqueWorkspaceFiles.set(fileUri.toString(), fileUri);
     }
-    if (uniqueWorkspaceFiles.size !== workspaceFiles.length) {
-      console.log('[CommentsView] Deduplicated markdown files from', workspaceFiles.length, 'to', uniqueWorkspaceFiles.size);
-    }
 
     // Get all notes to check which files have comments
     const allNotes = await this.storage.getAllNotes();
     console.log('[CommentsView] getAllNotes returned:', allNotes.size, 'files with notes');
+
+    // Also include non-markdown files that have comments
+    for (const fileUriString of allNotes.keys()) {
+      if (!uniqueWorkspaceFiles.has(fileUriString)) {
+        try {
+          uniqueWorkspaceFiles.set(fileUriString, vscode.Uri.parse(fileUriString));
+        } catch {
+          // skip invalid URIs
+        }
+      }
+    }
 
     // Build file nodes with workspace-relative paths
     const fileNodes: FileNode[] = [];
@@ -546,7 +554,6 @@ export class CommentsViewProvider implements vscode.TreeDataProvider<vscode.Tree
       const notes = allNotes.get(uriString) || [];
       const relativePath = getWorkspaceRelativePath(uriString);
 
-      // Get Git status for this file
       const gitStatus = await this.gitStatusProvider.getStatus(fileUri);
 
       const fileNode: FileNode = {
@@ -560,7 +567,6 @@ export class CommentsViewProvider implements vscode.TreeDataProvider<vscode.Tree
       if (relativePath && isFileInWorkspace(uriString)) {
         fileNodes.push(fileNode);
       } else {
-        // Files outside workspace go to a special section
         filesOutsideWorkspace.push(fileNode);
       }
     }

@@ -208,6 +208,12 @@
         "title": "Select theme...",
         "category": "Commentary",
         "icon": "$(color-mode)"
+      },
+      {
+        "command": "commentary.addSelectionComment",
+        "title": "Add Comment on Selection",
+        "category": "Commentary",
+        "icon": "$(comment)"
       }
     ],
     "customEditors": [
@@ -279,6 +285,10 @@
           "when": "true"
         },
         {
+          "command": "commentary.addSelectionComment",
+          "when": "editorHasSelection"
+        },
+        {
           "command": "commentary.selectTheme",
           "when": "true"
         },
@@ -318,15 +328,24 @@
       "explorer/context": [
         {
           "command": "commentary.openPreview",
-          "when": "resourceExtname == .md",
           "group": "navigation@1"
         }
       ],
       "editor/title": [
         {
           "command": "commentary.openPreview",
-          "when": "editorLangId == markdown",
           "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "commentary.addSelectionComment",
+          "when": "editorHasSelection",
+          "group": "commentary@1"
+        },
+        {
+          "command": "commentary.addDocumentComment",
+          "group": "commentary@2"
         }
       ],
       "view/title": [

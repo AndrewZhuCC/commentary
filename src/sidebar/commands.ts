@@ -36,8 +36,38 @@ export class CommandManager {
           return;
         }
         
-        // Use the navigation service to handle all the complexity
-        await this.navigationService.navigateToComment(note.note, true);
+        const theNote = note.note;
+        const isMarkdownFile = theNote.file.endsWith('.md') || theNote.file.endsWith('.markdown');
+
+        // Markdown files use webview edit bubble
+        if (isMarkdownFile) {
+          await this.navigationService.navigateToComment(theNote, true);
+          return;
+        }
+
+        // Non-markdown files: highlight + inline edit via input box
+        await this.navigationService.navigateToComment(theNote, true);
+
+        const newText = await vscode.window.showInputBox({
+          prompt: `Edit comment (on: ${theNote.quote.exact.substring(0, 50)}${theNote.quote.exact.length > 50 ? '...' : ''})`,
+          value: theNote.text,
+          ignoreFocusOut: true,
+          validateInput: (value) => {
+            if (!value || value.trim().length === 0) {
+              return 'Comment cannot be empty';
+            }
+            return null;
+          }
+        });
+
+        if (newText === undefined) {
+          return;
+        }
+
+        const updatedNote: Note = { ...theNote, text: newText.trim() };
+        await this.storage.saveNote(updatedNote);
+        const event: NotesChangedEvent = { type: 'updated', note: updatedNote };
+        this.commentsView.refresh(event);
       })
     );
 
@@ -817,7 +847,77 @@ export class CommandManager {
         await this.storage.saveNote(note);
         const event: NotesChangedEvent = { type: 'added', note };
         this.commentsView.refresh(event);
+        await this.fileDecorationProvider?.refresh(vscode.Uri.parse(targetUri));
         vscode.window.showInformationMessage('Document comment added');
+      })
+    );
+
+    // Add comment on editor selection (for non-webview files)
+    this.context.subscriptions.push(
+      vscode.commands.registerCommand('commentary.addSelectionComment', async () => {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor) {
+          vscode.window.showWarningMessage('No active editor');
+          return;
+        }
+
+        const selection = editor.selection;
+        if (selection.isEmpty) {
+          vscode.window.showWarningMessage('Please select some text first');
+          return;
+        }
+
+        const document = editor.document;
+        const selectedText = document.getText(selection);
+        const fullText = document.getText();
+
+        const startOffset = document.offsetAt(selection.start);
+        const endOffset = document.offsetAt(selection.end);
+
+        const prefixStart = Math.max(0, startOffset - 32);
+        const suffixEnd = Math.min(fullText.length, endOffset + 32);
+
+        const commentText = await vscode.window.showInputBox({
+          prompt: 'Add comment on selected text',
+          placeHolder: 'Enter comment text...',
+          ignoreFocusOut: true,
+          validateInput: (value) => {
+            if (!value || value.trim().length === 0) {
+              return 'Comment cannot be empty';
+            }
+            return null;
+          }
+        });
+
+        if (!commentText) {
+          return;
+        }
+
+        const note: Note = {
+          id: `sel-${Date.now()}-${Math.random().toString(36).substring(7)}`,
+          file: document.uri.toString(),
+          quote: {
+            exact: selectedText,
+            prefix: fullText.substring(prefixStart, startOffset),
+            suffix: fullText.substring(endOffset, suffixEnd)
+          },
+          position: {
+            start: startOffset,
+            end: endOffset
+          },
+          lines: {
+            start: selection.start.line + 1,
+            end: selection.end.line + 1
+          },
+          text: commentText.trim(),
+          createdAt: new Date().toISOString()
+        };
+
+        await this.storage.saveNote(note);
+        const event: NotesChangedEvent = { type: 'added', note };
+        this.commentsView.refresh(event);
+        await this.fileDecorationProvider?.refresh(document.uri);
+        vscode.window.showInformationMessage('Comment added');
       })
     );
 
